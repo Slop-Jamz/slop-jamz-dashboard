@@ -8,3 +8,5 @@ Install, open and update everything from Slop Jamz in one place.
 2. Press **Install** next to anything you want, or **Install all**.
 
 New Slop Jamz projects appear in the list by themselves, and the dashboard offers its own updates when there are any. Everything it installs goes into a `Slop Jamz` folder next to `Slop-Jamz.exe`, so it all stays in one place. To move it, move both together.
+
+The source code is here too: see [DEVELOPMENT.md](DEVELOPMENT.md).

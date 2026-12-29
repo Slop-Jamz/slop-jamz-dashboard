@@ -1,0 +1,6 @@
+# Static C runtime: the exe runs on any Windows 10/11 PC with nothing to install.
+[target.x86_64-pc-windows-msvc]
+# release.ps1 adds options that keep the build PC's folder names out of the published exe.
+rustflags = [
+    "-C", "target-feature=+crt-static",
+]
