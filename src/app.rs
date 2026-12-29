@@ -4,7 +4,7 @@ use crate::fonts::{Font, Fonts, SCALES};
 use crate::install::{self, Installed};
 use crate::intro::Intro;
 use crate::motion;
-use crate::pointer::Pointer;
+use crate::pointer::{Cursor, Pointer};
 use crate::update::{self, Updater};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
@@ -141,7 +141,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.fonts.keep_scale(ui.ctx());
-        self.pointer.show(ui.ctx(), self.fonts.stinger);
+        self.pointer.show(ui.ctx(), self.fonts.cursor);
         let shared = self.st.clone();
         let s = shared.lock().unwrap();
         let (mut todo, mut refresh) = (None, false);
@@ -246,9 +246,11 @@ impl App {
                 choice(ui, "Size", percent(self.fonts.scale), |ui| for s in SCALES {
                     if ui.add(egui::Button::selectable(s == self.fonts.scale, percent(s))).clicked() { ui.ctx().set_zoom_factor(s); }
                 });
+                choice(ui, "Cursor", RichText::new(self.fonts.cursor.name()), |ui| for c in Cursor::ALL {
+                    if ui.add(egui::Button::selectable(c == self.fonts.cursor, c.name())).clicked() { self.fonts.cursor = c; self.fonts.save(); ui.ctx().request_repaint(); }
+                });
                 if ui.checkbox(&mut self.fonts.skip_intro, "Skip the startup screen").changed() { self.fonts.save(); }
                 if ui.checkbox(&mut self.fonts.animations, "Menu and scroll animations").changed() { self.fonts.save(); motion::set(ui.ctx(), self.fonts.animations); }
-                if ui.checkbox(&mut self.fonts.stinger, "Stinger mouse pointer").changed() { self.fonts.save(); ui.ctx().request_repaint(); }
                 ui.separator();
                 ui.label(RichText::new(format!("Dashboard version {}", update::VERSION)).color(SOFT));
             }))
@@ -369,7 +371,7 @@ fn choice(ui: &mut egui::Ui, name: &str, now: RichText, list: impl FnOnce(&mut e
     ui.spacing_mut().interact_size.y = 34.0; // as high as the dropdown, to center the name
     ui.horizontal(|ui| {
         let label = ui.label(RichText::new(name).color(SOFT));
-        ui.add_space(46.0 - label.rect.width());
+        ui.add_space(62.0 - label.rect.width());
         let id = ui.make_persistent_id(egui::IdSalt::new(name)); // as the dropdown makes its own
         let t = motion::open(ui.ctx(), id.with("open"), egui::ComboBox::is_open(ui.ctx(), id), 0.22);
         egui::ComboBox::from_id_salt(name).selected_text(now).width(ui.available_width()).height(320.0).show_ui(ui, |ui| motion::part(ui, t, egui::vec2(0.0, -14.0), list)).response.labelled_by(label.id);
