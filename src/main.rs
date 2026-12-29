@@ -3,6 +3,9 @@ mod app;
 mod catalog;
 mod fonts;
 mod install;
+mod intro;
+mod motion;
+mod pointer;
 mod update;
 
 fn main() -> eframe::Result {

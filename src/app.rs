@@ -2,6 +2,9 @@
 use crate::catalog::{self, Plan, Repo};
 use crate::fonts::{Font, Fonts, SCALES};
 use crate::install::{self, Installed};
+use crate::intro::Intro;
+use crate::motion;
+use crate::pointer::Pointer;
 use crate::update::{self, Updater};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
@@ -18,6 +21,8 @@ const TEXT: Color32 = Color32::from_rgb(0xf5, 0xf3, 0xe6);
 const SOFT: Color32 = Color32::from_rgb(0xb9, 0xb5, 0x9e);
 const GOOD: Color32 = Color32::from_rgb(0xc4, 0xb8, 0x4e);
 const BAD: Color32 = Color32::from_rgb(0xff, 0x8a, 0x80);
+
+const MEME: &[u8] = include_bytes!("../assets/stingaling.png");
 
 enum Job { Waiting, Working(String, Option<f32>), Failed(String) }
 
@@ -47,6 +52,13 @@ pub struct App {
     fonts: Fonts,
     /// Whether the settings are showing.
     settings: bool,
+    /// The picture hidden behind the logo, while it is showing.
+    surprise: Option<egui::TextureHandle>,
+    glide: motion::Glide,
+    entrance: motion::Entrance,
+    pointer: Pointer,
+    /// The startup screen, until it is over.
+    intro: Option<Intro>,
 }
 
 impl App {
@@ -54,11 +66,11 @@ impl App {
         style(&cc.egui_ctx);
         let fonts = Fonts::load();
         fonts.apply(&cc.egui_ctx);
+        motion::set(&cc.egui_ctx, fonts.animations);
         cc.egui_ctx.set_zoom_factor(fonts.scale);
-        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("icon");
-        let img = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
         let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
-        let app = App { fonts, settings: false, st: Default::default(), ctx: cc.egui_ctx.clone(), confirm: None, logo: cc.egui_ctx.load_texture("logo", img, options),
+        let intro = (!fonts.skip_intro).then(|| Intro::new(&cc.egui_ctx, picture(MEME)));
+        let app = App { intro, fonts, settings: false, surprise: None, glide: Default::default(), entrance: Default::default(), pointer: Default::default(), st: Default::default(), ctx: cc.egui_ctx.clone(), confirm: None, logo: cc.egui_ctx.load_texture("logo", picture(include_bytes!("../assets/icon.png")), options),
             updater: { let ctx = cc.egui_ctx.clone(); Updater::new(move || ctx.request_repaint()) } };
         app.refresh();
         app
@@ -125,8 +137,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) { self.glide.wheel(ctx, input); }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.fonts.keep_scale(ui.ctx());
+        self.pointer.show(ui.ctx(), self.fonts.stinger);
         let shared = self.st.clone();
         let s = shared.lock().unwrap();
         let (mut todo, mut refresh) = (None, false);
@@ -140,7 +155,9 @@ impl eframe::App for App {
                 if ui.add(quiet_button("Open folder")).on_hover_text(install::root().display().to_string()).clicked() { install::open_folder(&install::root()); }
             };
             ui.horizontal(|ui| {
-                ui.add(egui::Image::new(&self.logo).fit_to_exact_size(egui::vec2(48.0, 48.0)));
+                if ui.add(egui::Image::new(&self.logo).fit_to_exact_size(egui::vec2(48.0, 48.0)).sense(egui::Sense::click())).clicked() {
+                    self.surprise = Some(ui.ctx().load_texture("surprise", picture(MEME), Default::default()));
+                }
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
                     ui.label(title("Slop Jamz", 32.0).color(YELLOW));
@@ -159,29 +176,44 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: 0, bottom: 24 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 10.0;
-                    self.update_card(ui, s.repos.iter().any(|r| s.busy(&r.name)));
+                    if !matches!(self.updater.state(), update::State::Idle) { motion::listed(ui, "/update", None, |ui| self.update_card(ui, s.repos.iter().any(|r| s.busy(&r.name)))); }
                     if let Some(e) = &s.error { ui.label(RichText::new(e).color(BAD)); }
                     if s.repos.is_empty() && !s.loading && s.error.is_none() { ui.label(RichText::new("No public repos in Slop-Jamz yet. New ones show up here by themselves.").color(SOFT)); }
-                    for r in &s.repos {
-                        if let Some(d) = self.card(ui, &s, r) { todo = Some(d); }
+                    self.entrance.update(ui.ctx(), !s.repos.is_empty() && self.intro.as_ref().is_none_or(|i| i.parting), s.repos.len());
+                    for (n, r) in s.repos.iter().enumerate() {
+                        let first = self.entrance.card(ui.ctx(), n);
+                        motion::listed(ui, &r.name, first, |ui| if let Some(d) = self.card(ui, &s, r) { todo = Some(d); });
                     }
                 });
             });
         });
         drop(s);
+        self.show_surprise(ui.ctx());
+        if self.intro.as_mut().is_some_and(|i| !i.show(ui.ctx())) { self.intro = None; }
         if refresh { self.refresh(); }
         if let Some(d) = todo { self.act(d); }
     }
 }
 
 impl App {
+    /// Stretches the picture over the whole window until a click or Esc.
+    fn show_surprise(&mut self, ctx: &egui::Context) {
+        let Some(t) = &self.surprise else { return };
+        let all = ctx.content_rect();
+        let click = egui::Area::new(egui::Id::unique("surprise")).order(egui::Order::Foreground).fade_in(false).fixed_pos(all.min).show(ctx, |ui| {
+            ui.add(egui::Image::new(t).alt_text("When she touch yo stingaling").maintain_aspect_ratio(false).fit_to_exact_size(all.size()).sense(egui::Sense::click())).clicked()
+        }).inner;
+        if click || ctx.input(|i| i.key_pressed(egui::Key::Escape)) { self.surprise = None; }
+    }
+
     /// The cog in the corner and the menu it opens.
     fn settings(&mut self, ui: &mut egui::Ui) {
         let cog = ui.add(egui::Button::new("").min_size(egui::vec2(40.0, 34.0))).on_hover_text("Settings");
+        let t = motion::open(ui.ctx(), egui::Id::unique("settings open"), self.settings, 0.22);
         // drawn, as the fonts to choose from have no cog
         let (p, c) = (ui.painter(), cog.rect.center());
         for i in 0..8 {
-            let d = egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
+            let d = egui::Vec2::angled((i as f32 / 8.0 + t / 4.0) * std::f32::consts::TAU);
             p.line_segment([c + d * 5.0, c + d * 9.5], egui::Stroke::new(3.6, TEXT));
         }
         p.circle_filled(c, 7.0, TEXT);
@@ -192,13 +224,15 @@ impl App {
             self.fonts = Fonts::load(); // a Papyrus file may have been added
             self.fonts.apply(ui.ctx());
         }
-        if !self.settings { return; }
+        if !self.settings && t == 0.0 { return; }
         let picking = egui::Popup::is_any_open(ui.ctx()); // one of the dropdowns
         // What fits below the cog, so that the menu doesn't cover it; it scrolls if that is too little.
         let height = (ui.ctx().content_rect().bottom() - cog.rect.bottom() - 50.0).max(150.0);
         // Not an egui menu: those are on the same layer as the dropdowns and end up covering them.
-        let menu = egui::Area::new(egui::Id::unique("settings")).order(egui::Order::Middle).pivot(egui::Align2::RIGHT_TOP).fixed_pos(cog.rect.right_bottom() + egui::vec2(0.0, 6.0));
-        let shown = menu.show(ui.ctx(), |ui| egui::Frame::popup(ui.style()).inner_margin(16.0).show(ui, |ui| egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
+        let menu = egui::Area::new(egui::Id::unique("settings")).order(egui::Order::Middle).fade_in(false).pivot(egui::Align2::RIGHT_TOP).fixed_pos(cog.rect.right_bottom() + egui::vec2(0.0, 6.0));
+        let shown = menu.show(ui.ctx(), |ui| motion::part(ui, t, egui::vec2(0.0, -18.0), |ui| {
+            if !self.settings { ui.visuals_mut().disabled_alpha = 1.0; ui.disable(); } // on its way out
+            egui::Frame::popup(ui.style()).inner_margin(16.0).show(ui, |ui| egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
                 ui.set_width(280.0);
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.label(title("Settings", 21.0).color(YELLOW));
@@ -212,9 +246,13 @@ impl App {
                 choice(ui, "Size", percent(self.fonts.scale), |ui| for s in SCALES {
                     if ui.add(egui::Button::selectable(s == self.fonts.scale, percent(s))).clicked() { ui.ctx().set_zoom_factor(s); }
                 });
+                if ui.checkbox(&mut self.fonts.skip_intro, "Skip the startup screen").changed() { self.fonts.save(); }
+                if ui.checkbox(&mut self.fonts.animations, "Menu and scroll animations").changed() { self.fonts.save(); motion::set(ui.ctx(), self.fonts.animations); }
+                if ui.checkbox(&mut self.fonts.stinger, "Stinger mouse pointer").changed() { self.fonts.save(); ui.ctx().request_repaint(); }
                 ui.separator();
                 ui.label(RichText::new(format!("Dashboard version {}", update::VERSION)).color(SOFT));
-            })));
+            }))
+        }));
         let left = shown.response.clicked_elsewhere() && !cog.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
         if left && !picking { self.settings = false; }
     }
@@ -292,11 +330,14 @@ impl App {
                     ui.hyperlink_to("GitHub", &r.html_url);
                     if have.is_some() && !s.busy(&r.name) {
                         ui.add_space(8.0);
-                        if self.confirm.as_ref() == Some(&r.name) {
+                        let ask = self.confirm.as_ref() == Some(&r.name);
+                        let t = motion::open(ui.ctx(), ui.scope_id().with("ask"), ask, 0.25);
+                        // the question comes in from the right, and "Remove" back from the left
+                        motion::part(ui, if ask { t } else { 1.0 - t }, egui::vec2(if ask { 28.0 } else { -14.0 }, 0.0), |ui| if ask {
                             ui.label(RichText::new("Move its folder to the Recycle Bin?").color(SOFT));
                             if ui.link(RichText::new("Yes, remove").color(BAD)).clicked() { todo = Some(Do::Remove(r.name.clone())); }
                             if ui.link("Keep").clicked() { self.confirm = None; }
-                        } else if ui.link("Remove").clicked() { self.confirm = Some(r.name.clone()); }
+                        } else if ui.link("Remove").clicked() { self.confirm = Some(r.name.clone()); });
                     }
                 });
                 if let Plan::App(rel, _) | Plan::Files(rel) = &plan {
@@ -329,8 +370,15 @@ fn choice(ui: &mut egui::Ui, name: &str, now: RichText, list: impl FnOnce(&mut e
     ui.horizontal(|ui| {
         let label = ui.label(RichText::new(name).color(SOFT));
         ui.add_space(46.0 - label.rect.width());
-        egui::ComboBox::from_id_salt(name).selected_text(now).width(ui.available_width()).height(320.0).show_ui(ui, list).response.labelled_by(label.id);
+        let id = ui.make_persistent_id(egui::IdSalt::new(name)); // as the dropdown makes its own
+        let t = motion::open(ui.ctx(), id.with("open"), egui::ComboBox::is_open(ui.ctx(), id), 0.22);
+        egui::ComboBox::from_id_salt(name).selected_text(now).width(ui.available_width()).height(320.0).show_ui(ui, |ui| motion::part(ui, t, egui::vec2(0.0, -14.0), list)).response.labelled_by(label.id);
     });
+}
+
+fn picture(png: &[u8]) -> egui::ColorImage {
+    let p = eframe::icon_data::from_png_bytes(png).expect("a png");
+    egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba)
 }
 
 fn title(t: &str, size: f32) -> RichText { RichText::new(t).size(size) }

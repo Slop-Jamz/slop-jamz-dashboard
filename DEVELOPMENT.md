@@ -8,6 +8,9 @@ One window that lists every public repo in https://github.com/Slop-Jamz and inst
 - Everything goes to `Slop Jamz\<repo>` next to the exe (0.2.0 used `%USERPROFILE%\Slop Jamz`; those installs are moved over at start). Updates keep other files in that folder; an old source copy goes to the Recycle Bin.
 - Downloads are checked against the size and SHA-256 GitHub publishes.
 - The dashboard updates itself from https://github.com/Slop-Jamz/slop-jamz-dashboard (`src/update.rs`).
+- `src/pointer.rs` draws the stinger that is the mouse pointer. `stinger` in the settings turns it off.
+- `src/motion.rs` has the animations: the list's first appearance, the wheel's glide, cards coming into view, and menus. `animations` in the settings turns them off.
+- `src/intro.rs` is the startup screen; the smoke is drawn in code. `skip_intro` in the settings turns it off.
 - The cog holds the settings (kept in `Slop Jamz\.settings.json`). Size scales the whole window through egui's zoom. Fonts: Papyrus if a `Papyrus*.ttf` is next to the exe or installed, our own Stingaling 3.0 (the default without Papyrus), 2.0 (another capital H) and 1.0 (narrower) (all drawn by `assets/stingaling/make_font.py`) or plain Segoe UI. Papyrus is a paid font: never bundle or publish it.
 
 Build: `cargo build --release`, tests: `cargo test --release`. `SLOPJAMZ_API`, `SLOPJAMZ_UPDATE_URL` and `SLOPJAMZ_DIR` point a test at other servers and another folder. `src/catalog.rs` reads GitHub, `src/install.rs` handles files, `src/fonts.rs` the settings (fonts and size), `src/app.rs` is the window.
