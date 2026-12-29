@@ -1,4 +1,5 @@
 # Paints the realistic stinger pointer: python make_pointer.py (needs numpy and pillow).
+# 144 pixels are enough for a screen scale of 400%.
 # The tip is at 1.5,1.5 of 48 units; src/pointer.rs relies on that.
 from pathlib import Path
 import numpy as np
@@ -67,4 +68,4 @@ m=full.getchannel('A').point(lambda v:255 if v>90 else 0)
 edge=m.resize((n//4,n//4)).filter(ImageFilter.MaxFilter(2*int(Q/4*.75)+1)).filter(ImageFilter.GaussianBlur(Q/4*.22)).resize((n,n))
 o=Image.new('RGBA',(n,n),(16,10,4,0)); o.putalpha(edge.point(lambda v:int(v*.85)))
 full=Image.alpha_composite(o,full)
-full.resize((432,432),Image.Resampling.LANCZOS).save(Path(__file__).with_name('stingaling-2.0.png'),optimize=True)
+full.resize((144,144),Image.Resampling.BOX).save(Path(__file__).with_name('stingaling-2.0.png'),optimize=True)

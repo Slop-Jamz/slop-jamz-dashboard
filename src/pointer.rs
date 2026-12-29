@@ -140,6 +140,6 @@ mod tests {
     fn write_it() {
         let Ok(to) = std::env::var("POINTER_OUT") else { return };
         for s in [1.0, 1.5, 8.0] { std::fs::write(format!("{to}/pointer-{s}.rgba"), draw((SIZE * s) as usize, s)).unwrap(); }
-        for n in [36, 72, 144] { std::fs::write(format!("{to}/pointer2-{n}.rgba"), shrink(n)).unwrap(); }
+        for n in [36, 45, 54, 63, 72, 108, 144] { std::fs::write(format!("{to}/pointer2-{n}.rgba"), shrink(n)).unwrap(); }
     }
 }
