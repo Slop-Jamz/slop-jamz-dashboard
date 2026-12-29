@@ -1,19 +1,22 @@
 //! The window: a menu of every repo with its install, open, update and remove buttons.
 use crate::catalog::{self, Plan, Repo};
+use crate::fonts::{Font, Fonts, SCALES};
 use crate::install::{self, Installed};
 use crate::update::{self, Updater};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const BG: Color32 = Color32::from_rgb(0x1b, 0x14, 0x19);
-const CARD: Color32 = Color32::from_rgb(0x28, 0x1d, 0x25);
-const JAM: Color32 = Color32::from_rgb(0xd4, 0x2c, 0x62);
-const HONEY: Color32 = Color32::from_rgb(0xf7, 0xb9, 0x4a);
-const TEXT: Color32 = Color32::from_rgb(0xf6, 0xec, 0xf0);
-const SOFT: Color32 = Color32::from_rgb(0xbd, 0xa8, 0xb2);
-const GOOD: Color32 = Color32::from_rgb(0x7f, 0xd8, 0xa4);
+// Black and yellow, as the wasp in the logo.
+const BG: Color32 = Color32::BLACK;
+const CARD: Color32 = Color32::from_rgb(0x16, 0x15, 0x0e);
+const EDGE: Color32 = Color32::from_rgb(0x3a, 0x36, 0x1c);
+const YELLOW: Color32 = Color32::from_rgb(0xf2, 0xdf, 0x3a);
+/// Dark enough for light text on it.
+const GOLD: Color32 = Color32::from_rgb(0x72, 0x67, 0x12);
+const TEXT: Color32 = Color32::from_rgb(0xf5, 0xf3, 0xe6);
+const SOFT: Color32 = Color32::from_rgb(0xb9, 0xb5, 0x9e);
+const GOOD: Color32 = Color32::from_rgb(0xc4, 0xb8, 0x4e);
 const BAD: Color32 = Color32::from_rgb(0xff, 0x8a, 0x80);
 
 enum Job { Waiting, Working(String, Option<f32>), Failed(String) }
@@ -41,15 +44,21 @@ pub struct App {
     confirm: Option<String>,
     logo: egui::TextureHandle,
     updater: Updater,
+    fonts: Fonts,
+    /// Whether the settings are showing.
+    settings: bool,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         style(&cc.egui_ctx);
+        let fonts = Fonts::load();
+        fonts.apply(&cc.egui_ctx);
+        cc.egui_ctx.set_zoom_factor(fonts.scale);
         let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("icon");
         let img = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
         let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
-        let app = App { st: Default::default(), ctx: cc.egui_ctx.clone(), confirm: None, logo: cc.egui_ctx.load_texture("logo", img, options),
+        let app = App { fonts, settings: false, st: Default::default(), ctx: cc.egui_ctx.clone(), confirm: None, logo: cc.egui_ctx.load_texture("logo", img, options),
             updater: { let ctx = cc.egui_ctx.clone(); Updater::new(move || ctx.request_repaint()) } };
         app.refresh();
         app
@@ -117,27 +126,34 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.fonts.keep_scale(ui.ctx());
         let shared = self.st.clone();
         let s = shared.lock().unwrap();
         let (mut todo, mut refresh) = (None, false);
         egui::Panel::top("top").frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(24, 18))).show_separator_line(false).show(ui, |ui| {
+            let narrow = ui.available_width() < 690.0; // as with large text
+            let mut buttons = |ui: &mut egui::Ui| {
+                let new: Vec<Repo> = s.repos.iter().filter(|r| s.wanted(r)).cloned().collect();
+                let updates_only = !new.is_empty() && new.iter().all(|r| s.installed.contains_key(&r.name));
+                if ui.add_enabled(!new.is_empty(), main_button(if updates_only { "Update all" } else { "Install all" })).clicked() { todo = Some(Do::Install(new)); }
+                if ui.add_enabled(!s.loading, quiet_button("Refresh")).clicked() { refresh = true; }
+                if ui.add(quiet_button("Open folder")).on_hover_text(install::root().display().to_string()).clicked() { install::open_folder(&install::root()); }
+            };
             ui.horizontal(|ui| {
                 ui.add(egui::Image::new(&self.logo).fit_to_exact_size(egui::vec2(48.0, 48.0)));
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
-                    ui.label(title("Slop Jamz", 32.0).color(TEXT));
+                    ui.label(title("Slop Jamz", 32.0).color(YELLOW));
                     let n = s.repos.len();
                     let line = if s.loading { "Checking GitHub…".into() } else { format!("{n} {}, {} installed", if n == 1 { "repo" } else { "repos" }, s.repos.iter().filter(|r| s.installed.contains_key(&r.name)).count()) };
-                    ui.label(RichText::new(line).color(SOFT)).on_hover_text(format!("Dashboard version {}", update::VERSION));
+                    ui.label(RichText::new(line).color(SOFT));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let new: Vec<Repo> = s.repos.iter().filter(|r| s.wanted(r)).cloned().collect();
-                    let updates_only = !new.is_empty() && new.iter().all(|r| s.installed.contains_key(&r.name));
-                    if ui.add_enabled(!new.is_empty(), main_button(if updates_only { "Update all" } else { "Install all" })).clicked() { todo = Some(Do::Install(new)); }
-                    if ui.add_enabled(!s.loading, quiet_button("Refresh")).clicked() { refresh = true; }
-                    if ui.add(quiet_button("Open folder")).on_hover_text(install::root().display().to_string()).clicked() { install::open_folder(&install::root()); }
+                    self.settings(ui);
+                    if !narrow { buttons(ui); }
                 });
             });
+            if narrow { ui.add_space(6.0); ui.horizontal_wrapped(buttons); }
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -149,8 +165,6 @@ impl eframe::App for App {
                     for r in &s.repos {
                         if let Some(d) = self.card(ui, &s, r) { todo = Some(d); }
                     }
-                    // the font's license has to come with every copy
-                    egui::CollapsingHeader::new(RichText::new("Font license").color(SOFT)).show(ui, |ui| ui.label(RichText::new(include_str!("../assets/macondo/OFL.txt")).color(SOFT)));
                 });
             });
         });
@@ -161,12 +175,56 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The cog in the corner and the menu it opens.
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        let cog = ui.add(egui::Button::new("").min_size(egui::vec2(40.0, 34.0))).on_hover_text("Settings");
+        // drawn, as the fonts to choose from have no cog
+        let (p, c) = (ui.painter(), cog.rect.center());
+        for i in 0..8 {
+            let d = egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
+            p.line_segment([c + d * 5.0, c + d * 9.5], egui::Stroke::new(3.6, TEXT));
+        }
+        p.circle_filled(c, 7.0, TEXT);
+        p.circle_filled(c, 3.0, ui.style().interact(&cog).weak_bg_fill);
+        cog.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Settings"));
+        if cog.clicked() {
+            self.settings = !self.settings;
+            self.fonts = Fonts::load(); // a Papyrus file may have been added
+            self.fonts.apply(ui.ctx());
+        }
+        if !self.settings { return; }
+        let picking = egui::Popup::is_any_open(ui.ctx()); // one of the dropdowns
+        // What fits below the cog, so that the menu doesn't cover it; it scrolls if that is too little.
+        let height = (ui.ctx().content_rect().bottom() - cog.rect.bottom() - 50.0).max(150.0);
+        // Not an egui menu: those are on the same layer as the dropdowns and end up covering them.
+        let menu = egui::Area::new(egui::Id::unique("settings")).order(egui::Order::Middle).pivot(egui::Align2::RIGHT_TOP).fixed_pos(cog.rect.right_bottom() + egui::vec2(0.0, 6.0));
+        let shown = menu.show(ui.ctx(), |ui| egui::Frame::popup(ui.style()).inner_margin(16.0).show(ui, |ui| egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
+                ui.set_width(280.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.label(title("Settings", 21.0).color(YELLOW));
+                let now = self.fonts.current();
+                let name = |f: Font| RichText::new(f.name()).font(egui::FontId::new(17.0, f.family()));
+                choice(ui, "Font", name(now), |ui| for f in Font::ALL {
+                    if ui.add_enabled(self.fonts.available(f), egui::Button::selectable(f == now, name(f))).clicked() { self.fonts.choose(f, ui.ctx()); }
+                });
+                if !self.fonts.available(Font::Papyrus) { ui.label(RichText::new("To use Papyrus, install it or put your Papyrus .ttf file next to the dashboard.").color(SOFT)); }
+                let percent = |s: f32| RichText::new(format!("{:.0}%", s * 100.0));
+                choice(ui, "Size", percent(self.fonts.scale), |ui| for s in SCALES {
+                    if ui.add(egui::Button::selectable(s == self.fonts.scale, percent(s))).clicked() { ui.ctx().set_zoom_factor(s); }
+                });
+                ui.separator();
+                ui.label(RichText::new(format!("Dashboard version {}", update::VERSION)).color(SOFT));
+            })));
+        let left = shown.response.clicked_elsewhere() && !cog.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if left && !picking { self.settings = false; }
+    }
+
     /// Offers a new version of the dashboard. Waits for installs, as updating restarts it.
     fn update_card(&mut self, ui: &mut egui::Ui, busy: bool) {
         use update::State::*;
         let state = self.updater.state();
         if matches!(state, Idle) { return; }
-        egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, HONEY)).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
+        egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, YELLOW)).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             match state {
                 Idle => {}
@@ -182,7 +240,7 @@ impl App {
                     if let Failed(_, e) = &state { ui.label(RichText::new(format!("Update failed: {e}.")).color(BAD)); }
                     if !i.notes.trim().is_empty() { ui.label(RichText::new(i.notes.trim()).color(SOFT)); }
                 }
-                Downloading(f) => { ui.add(egui::ProgressBar::new(f).fill(JAM).text(format!("Updating the dashboard {:.0}%", f * 100.0))); }
+                Downloading(f) => { ui.add(progress(f, "Updating the dashboard")); }
                 Ready(i) => if busy { ui.label("The update is ready. The dashboard restarts when the installs are done."); } else { self.updater.install_and_restart(i) },
             }
         });
@@ -192,7 +250,7 @@ impl App {
         let mut todo = None;
         let (plan, have, latest) = (r.plan(), s.installed.get(&r.name), r.latest());
         let update = have.is_some_and(|i| i.version != latest);
-        egui::Frame::new().fill(CARD).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
+        egui::Frame::new().fill(CARD).stroke(egui::Stroke::new(1.0, EDGE)).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.push_id(&r.name, |ui| {
                 ui.horizontal(|ui| {
@@ -214,8 +272,8 @@ impl App {
                             ui.label(title(&r.name, 21.0).color(TEXT));
                             if let Some(d) = r.description.as_deref().filter(|d| !d.is_empty()) { ui.label(RichText::new(d).color(SOFT)); }
                             let (line, color) = match have {
-                                Some(i) if i.source => (if update { "Source code, newer version available".into() } else { "Source code, up to date".to_string() }, if update { HONEY } else { GOOD }),
-                                Some(i) if update => (format!("{} installed, {latest} available", i.version), HONEY),
+                                Some(i) if i.source => (if update { "Source code, newer version available".into() } else { "Source code, up to date".to_string() }, if update { YELLOW } else { GOOD }),
+                                Some(i) if update => (format!("{} installed, {latest} available", i.version), YELLOW),
                                 Some(i) => (format!("{} installed, up to date", i.version), GOOD),
                                 None => (about(r, &plan), SOFT),
                             };
@@ -225,7 +283,7 @@ impl App {
                 });
                 match s.jobs.get(&r.name) {
                     Some(Job::Waiting) => { ui.label(RichText::new("Waiting its turn").color(SOFT)); }
-                    Some(Job::Working(what, Some(f))) => { ui.add(egui::ProgressBar::new(*f).fill(JAM).text(format!("{what} {:.0}%", f * 100.0))); }
+                    Some(Job::Working(what, Some(f))) => { ui.add(progress(*f, what)); }
                     Some(Job::Working(what, None)) => { ui.horizontal(|ui| { ui.spinner(); ui.label(what); }); }
                     Some(Job::Failed(e)) => { ui.label(RichText::new(e).color(BAD)); }
                     None => {}
@@ -265,42 +323,22 @@ fn size(n: u64) -> String {
     if n < 1 << 20 { format!("{} KB", n.div_ceil(1024)) } else { format!("{:.1} MB", n as f64 / 1048576.0) }
 }
 
+/// A setting on one line: its name and a dropdown.
+fn choice(ui: &mut egui::Ui, name: &str, now: RichText, list: impl FnOnce(&mut egui::Ui)) {
+    ui.spacing_mut().interact_size.y = 34.0; // as high as the dropdown, to center the name
+    ui.horizontal(|ui| {
+        let label = ui.label(RichText::new(name).color(SOFT));
+        ui.add_space(46.0 - label.rect.width());
+        egui::ComboBox::from_id_salt(name).selected_text(now).width(ui.available_width()).height(320.0).show_ui(ui, list).response.labelled_by(label.id);
+    });
+}
+
 fn title(t: &str, size: f32) -> RichText { RichText::new(t).size(size) }
-fn main_button(t: &str) -> egui::Button<'_> { egui::Button::new(title(t, 17.0).color(Color32::WHITE)).fill(JAM).min_size(egui::vec2(96.0, 34.0)) }
+fn main_button(t: &str) -> egui::Button<'_> { egui::Button::new(title(t, 17.0).color(BG)).fill(YELLOW).min_size(egui::vec2(96.0, 34.0)) }
+fn progress(f: f32, what: &str) -> egui::ProgressBar { egui::ProgressBar::new(f).fill(GOLD).text(RichText::new(format!("{what} {:.0}%", f * 100.0)).color(TEXT)) }
 fn quiet_button(t: &str) -> egui::Button<'_> { egui::Button::new(RichText::new(t).color(TEXT)).min_size(egui::vec2(0.0, 34.0)) }
 
-/// Next to the exe, then where Windows keeps fonts installed for everyone and for this user.
-fn font_folders() -> Vec<PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
-    let user = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Microsoft\\Windows\\Fonts"));
-    beside.into_iter().chain([PathBuf::from("C:\\Windows\\Fonts")]).chain(user).collect()
-}
-
-/// The first readable font file named Papyrus-something. A damaged one is skipped: egui would crash on it.
-fn papyrus(folders: &[PathBuf]) -> Option<Vec<u8>> {
-    folders.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-        .filter(|e| { let n = e.file_name().to_string_lossy().to_lowercase(); n.starts_with("papyrus") && (n.ends_with(".ttf") || n.ends_with(".otf")) })
-        .filter_map(|e| std::fs::read(e.path()).ok())
-        .find(|b| skrifa::FontRef::new(b).is_ok_and(|f| { use skrifa::MetadataProvider; f.charmap().map('a').is_some() }))
-}
-
 fn style(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    let mut family: Vec<String> = Vec::new();
-    // Papyrus comes with Microsoft Office and may not be passed on, so it is used only
-    // where the user has it. Macondo is the free stand-in, Segoe has the letters it lacks.
-    if let Some(b) = papyrus(&font_folders()) {
-        fonts.font_data.insert("papyrus".into(), Arc::new(egui::FontData::from_owned(b)));
-        family.push("papyrus".into());
-    }
-    fonts.font_data.insert("macondo".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/macondo/Macondo-Regular.ttf"))));
-    family.push("macondo".into());
-    if let Ok(b) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), Arc::new(egui::FontData::from_owned(b)));
-        family.push("segoe".into());
-    }
-    fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap().splice(0..0, family);
-    ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(egui::Theme::Dark, |s| {
         for f in s.text_styles.values_mut() { f.size = 16.0; }
@@ -308,30 +346,20 @@ fn style(ctx: &egui::Context) {
         let v = &mut s.visuals;
         v.panel_fill = BG;
         v.window_fill = CARD;
-        v.extreme_bg_color = Color32::from_rgb(0x12, 0x0c, 0x10);
+        v.extreme_bg_color = Color32::from_rgb(0x2a, 0x28, 0x1c);
+        v.window_stroke.color = EDGE;
+        v.selection.bg_fill = YELLOW;
+        v.selection.stroke.color = BG;
+        v.widgets.noninteractive.bg_stroke.color = EDGE;
         v.override_text_color = None;
         v.widgets.noninteractive.fg_stroke.color = TEXT;
-        v.hyperlink_color = HONEY;
-        for (w, c) in [(&mut v.widgets.inactive, 0x3a2b36), (&mut v.widgets.hovered, 0x4b3846), (&mut v.widgets.active, 0x5c4556)] {
+        v.hyperlink_color = YELLOW;
+        for (w, c) in [(&mut v.widgets.inactive, 0x2a281c), (&mut v.widgets.hovered, 0x3b3824), (&mut v.widgets.active, 0x504b2c)] {
             let c = Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
             w.weak_bg_fill = c; w.bg_fill = c; w.corner_radius = 8.0.into(); w.fg_stroke.color = TEXT;
         }
+        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, YELLOW);
+        v.widgets.active.bg_stroke = egui::Stroke::new(1.0, YELLOW);
+        v.widgets.open = v.widgets.active;
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn papyrus_is_found_by_name_and_damaged_files_are_skipped() {
-        let d = std::env::temp_dir().join(format!("sj-font-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let font = include_bytes!("../assets/macondo/Macondo-Regular.ttf"); // stands in for the real one
-        std::fs::write(d.join("other.ttf"), font).unwrap();
-        std::fs::write(d.join("papyrus-a.ttf"), "not a font").unwrap();
-        assert!(papyrus(&[d.join("missing"), d.clone()]).is_none());
-        std::fs::write(d.join("Papyrus-Font.TTF"), font).unwrap();
-        assert_eq!(papyrus(&[d.clone()]).unwrap(), font);
-        std::fs::remove_dir_all(d).unwrap();
-    }
 }

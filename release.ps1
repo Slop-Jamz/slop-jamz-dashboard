@@ -56,7 +56,8 @@ $info = [ordered]@{
     notes   = [IO.File]::ReadAllText($NotesFile).Trim()
 }
 [IO.File]::WriteAllText("$out\update.json", ($info | ConvertTo-Json)) # UTF-8 without a BOM
-Copy-Item $exe "$PSScriptRoot\dist\Slop Jamz.exe" -Force
+try { Copy-Item $exe "$PSScriptRoot\dist\Slop Jamz.exe" -Force }
+catch { Write-Warning "dist\Slop Jamz.exe is open, so that copy was not replaced." } # only for trying it out
 Write-Output "Release $Version is ready in dist\release"
 
 if ($Publish) {

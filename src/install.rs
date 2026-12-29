@@ -50,6 +50,8 @@ pub fn folder(repo: &str) -> PathBuf { root().join(repo) }
 pub fn installed(repo: &Repo) -> Option<Installed> {
     let dir = folder(&repo.name);
     let mut i: Installed = serde_json::from_slice(&fs::read(dir.join(RECORD)).ok()?).ok()?;
+    // Installed by a dashboard that couldn't open pages yet (before 0.4.0).
+    if i.launch.is_none() && !i.source { i.launch = find_page(&dir, &repo.name); }
     if let Some(l) = &i.launch {
         let exe = dir.join(l);
         if !exe.is_file() { return None; }
@@ -91,7 +93,7 @@ fn install_in(repo: &Repo, stage: &Path, progress: &dyn Fn(&str, Option<f32>)) -
                 fetch_asset(&a, &zip, progress)?;
                 progress("Unpacking", None);
                 let top = unzip(&zip, &files)?;
-                let launch = find_program(&top, &repo.name);
+                let launch = find_program(&top, &repo.name).or_else(|| find_page(&top, &repo.name));
                 merge(&top, &dir)?;
                 launch
             } else {
@@ -107,8 +109,9 @@ fn install_in(repo: &Repo, stage: &Path, progress: &dyn Fn(&str, Option<f32>)) -
                 if !catalog::safe_name(&a.name) { return Err(format!("odd file name {:?}", a.name)); }
                 fetch_asset(a, &files.join(&a.name), progress)?;
             }
+            let launch = find_page(&files, &repo.name);
             merge(&files, &dir)?;
-            Installed { version, launch: None, source: false }
+            Installed { version, launch, source: false }
         }
         Plan::Source => {
             let zip = stage.join("download.zip");
@@ -179,12 +182,22 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 
 /// The program in an unpacked zip: named like the repo if possible, else nearest the top.
 fn find_program(dir: &Path, repo: &str) -> Option<String> {
-    let plain = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     walk(dir).into_iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.components().count() <= 3)
         .filter(|p| { let n = plain(&p.file_stem().unwrap().to_string_lossy()); !["unins", "crash", "helper", "redist"].iter().any(|w| n.contains(w)) })
         .min_by_key(|p| (plain(&p.file_stem().unwrap().to_string_lossy()) != plain(repo), p.components().count(), p.clone()))
         .map(|p| p.to_string_lossy().into_owned())
 }
+
+/// For projects that are a web page: one at the top named like the repo, else index.html.
+/// Any other page (a manual, say) is not the project itself.
+fn find_page(dir: &Path, repo: &str) -> Option<String> {
+    let pages: Vec<_> = walk(dir).into_iter().filter(|p| p.components().count() == 1 && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))).collect();
+    [plain(repo), "index".into()].iter().find_map(|n| pages.iter().find(|p| plain(&p.file_stem().unwrap().to_string_lossy()) == *n))
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// For comparing names: "Key Finder" and "key-finder" are the same.
+fn plain(s: &str) -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
 
 fn old_name(p: &Path) -> PathBuf {
     let mut n = p.file_name().unwrap_or_default().to_os_string();
@@ -328,6 +341,18 @@ mod tests {
         for f in ["bin/Key Finder.exe", "tool.exe", "unins000.exe"] { fs::write(d.join(f), "").unwrap(); }
         assert_eq!(find_program(&d, "key-finder").unwrap().replace('\\', "/"), "bin/Key Finder.exe");
         assert_eq!(find_program(&d, "other").unwrap(), "tool.exe");
+        fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn finds_the_page() {
+        let d = temp("page");
+        fs::create_dir_all(d.join("docs")).unwrap();
+        for f in ["manual.html", "docs/index.html", "docs/Key Finder.html"] { fs::write(d.join(f), "").unwrap(); }
+        assert_eq!(find_page(&d, "key-finder"), None);
+        fs::write(d.join("index.html"), "").unwrap();
+        assert_eq!(find_page(&d, "key-finder").unwrap(), "index.html");
+        fs::write(d.join("Key Finder.html"), "").unwrap();
+        assert_eq!(find_page(&d, "key-finder").unwrap(), "Key Finder.html");
         fs::remove_dir_all(d).unwrap();
     }
 }

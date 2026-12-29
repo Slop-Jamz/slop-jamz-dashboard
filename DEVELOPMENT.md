@@ -4,9 +4,10 @@ One window that lists every public repo in https://github.com/Slop-Jamz and inst
 
 - The list comes live from GitHub, so new repos appear without changing the dashboard.
 - A repo installs from its newest release: an `.exe`, else a `.zip`, else an installer. A release without a Windows program (a mod, say) downloads all its files. A repo without releases downloads its source code.
+- **Open** starts the program. Without one it opens the project's web page in the browser: an `.html` at the top named like the repo, or `index.html`. With neither, it opens the folder.
 - Everything goes to `Slop Jamz\<repo>` next to the exe (0.2.0 used `%USERPROFILE%\Slop Jamz`; those installs are moved over at start). Updates keep other files in that folder; an old source copy goes to the Recycle Bin.
 - Downloads are checked against the size and SHA-256 GitHub publishes.
 - The dashboard updates itself from https://github.com/Slop-Jamz/slop-jamz-dashboard (`src/update.rs`).
-- Text is in Papyrus if a `Papyrus*.ttf` is next to the exe or installed in Windows, else in the bundled Macondo. Papyrus is a paid font: never bundle or publish it.
+- The cog holds the settings (kept in `Slop Jamz\.settings.json`). Size scales the whole window through egui's zoom. Fonts: Papyrus if a `Papyrus*.ttf` is next to the exe or installed, our own Stingaling 3.0 (the default without Papyrus), 2.0 (another capital H) and 1.0 (narrower) (all drawn by `assets/stingaling/make_font.py`) or plain Segoe UI. Papyrus is a paid font: never bundle or publish it.
 
-Build: `cargo build --release`, tests: `cargo test --release`. `SLOPJAMZ_API`, `SLOPJAMZ_UPDATE_URL` and `SLOPJAMZ_DIR` point a test at other servers and another folder. `src/catalog.rs` reads GitHub, `src/install.rs` handles files, `src/app.rs` is the window.
+Build: `cargo build --release`, tests: `cargo test --release`. `SLOPJAMZ_API`, `SLOPJAMZ_UPDATE_URL` and `SLOPJAMZ_DIR` point a test at other servers and another folder. `src/catalog.rs` reads GitHub, `src/install.rs` handles files, `src/fonts.rs` the settings (fonts and size), `src/app.rs` is the window.
