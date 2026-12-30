@@ -120,9 +120,46 @@ pub fn clean_up() {
     });
 }
 
+/// The installer opens the dashboard with `--remove-installer <its own path>`, because a
+/// running exe can't delete itself. It may still be closing, so this keeps trying for a while.
+pub fn remove_installer() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_none_or(|a| a != "--remove-installer") { return; }
+    let Some(setup) = args.next().map(PathBuf::from) else { return };
+    std::thread::spawn(move || {
+        if !is_our_installer(&setup) { return; }
+        for _ in 0..60 {
+            if std::fs::remove_file(&setup).is_ok() || !setup.exists() { return; }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// So nothing else can be deleted this way: the title in the exe's version information has to
+/// match (AssemblyTitle in installer/Installer.cs). The file's name may be anything, as in "Setup (1).exe".
+fn is_our_installer(p: &Path) -> bool {
+    let title: Vec<u8> = "Slop Jamz Dashboard Setup".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() < 5 << 20)
+        && std::fs::read(p).is_ok_and(|b| b.starts_with(b"MZ") && b.windows(title.len()).any(|w| w == title))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_installer_can_be_removed() {
+        let d = std::env::temp_dir().join(format!("sj-setup-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let title: Vec<u8> = "Slop Jamz Dashboard Setup".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let ours = [b"MZ..".as_slice(), &title].concat();
+        for (name, data, want) in [("Setup (1).exe", &ours[..], true), ("other.exe", b"MZ something else", false), ("notes.txt", &ours, false), ("text.exe", &title, false)] {
+            std::fs::write(d.join(name), data).unwrap();
+            assert_eq!(is_our_installer(&d.join(name)), want, "{name}");
+        }
+        assert!(!is_our_installer(&d) && !is_our_installer(Path::new("Setup (1).exe")) && !is_our_installer(&d.join("gone.exe")));
+        std::fs::remove_dir_all(d).unwrap();
+    }
     #[test]
     fn only_newer_versions_are_offered() {
         let j = |v: &str| format!(r#"{{"version":"{v}","sha256":"{}","size":5,"notes":"n"}}"#, "a".repeat(64));

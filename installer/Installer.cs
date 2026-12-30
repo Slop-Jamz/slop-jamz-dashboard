@@ -1,5 +1,6 @@
 // Installer for the Slop Jamz dashboard: asks for a place, makes a "Slop Jamz Dashboard"
-// folder there, downloads the newest release into it, adds a desktop icon, opens it and deletes itself.
+// folder there, downloads the newest release into it, adds a desktop icon, and opens it.
+// The dashboard then deletes the installer.
 // Built by build.ps1 with the compiler in Windows, so this is C# 5.
 using System;
 using System.Collections.Generic;
@@ -25,12 +26,18 @@ using System.Windows.Forms;
 static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new SetupForm());
+        try
+        {
+            if (args.Length == 2 && args[0] == "--uninstall") Application.Run(new UninstallForm(args[1]));
+            else if (Path.GetFileName(Application.ExecutablePath).Equals(Uninstall.FileName, StringComparison.OrdinalIgnoreCase)) Uninstall.RunFromTemp();
+            else Application.Run(new SetupForm());
+        }
+        catch (Exception e) { MessageBox.Show(Setup.Explain(e), Setup.FolderName, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 }
 
@@ -40,7 +47,7 @@ class SetupException : Exception { public SetupException(string m) : base(m) { }
 static class Setup
 {
     public const string FolderName = "Slop Jamz Dashboard";
-    const string ExeName = "Slop-Jamz.exe";
+    public const string ExeName = "Slop-Jamz.exe";
     const long MaxSize = 300L << 20;
 
     /// <summary>SLOPJAMZ_UPDATE_URL points a test at another server, as in the dashboard.</summary>
@@ -80,6 +87,7 @@ static class Setup
             string got = Download(Releases + "/download/v" + version + "/" + ExeName, fresh, size, p => progress(label, p), cancelled);
             if (!got.Equals(sha, StringComparison.OrdinalIgnoreCase)) throw new SetupException("The download was damaged. Please try again.");
             Swap(exe, fresh);
+            CopySelf(Path.Combine(folder, Uninstall.FileName));
             done = true;
             return exe;
         }
@@ -92,6 +100,9 @@ static class Setup
             }
         }
     }
+
+    /// <summary>This exe is also the uninstaller (Uninstaller.cs).</summary>
+    public static void CopySelf(string to) { File.WriteAllBytes(to, File.ReadAllBytes(Application.ExecutablePath)); }
 
     static HttpWebResponse Get(string url)
     {
@@ -157,6 +168,12 @@ static class Setup
         try { File.Delete(old); } catch (Exception) { }
     }
 
+    /// <summary>SLOPJAMZ_DESKTOP lets tests leave the real desktop alone.</summary>
+    public static string Desktop
+    {
+        get { return Environment.GetEnvironmentVariable("SLOPJAMZ_DESKTOP") ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); }
+    }
+
     public static void DesktopIcon(string exe)
     {
         var link = (IShellLinkW)new ShellLink();
@@ -164,28 +181,17 @@ static class Setup
         link.SetWorkingDirectory(Path.GetDirectoryName(exe));
         link.SetIconLocation(exe, 0);
         link.SetDescription("Install, open and update everything from Slop Jamz");
-        string desktop = Environment.GetEnvironmentVariable("SLOPJAMZ_DESKTOP") // so tests leave the real desktop alone
-            ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        ((IPersistFile)link).Save(Path.Combine(desktop, FolderName + ".lnk"), true);
+        ((IPersistFile)link).Save(Path.Combine(Desktop, FolderName + ".lnk"), true);
     }
 
     /// <summary>
-    /// Deletes this installer once it has closed. A running exe can't delete itself, so a hidden
-    /// command prompt tries once a second, for up to 30 seconds. It only ever touches this one file.
+    /// Opens the dashboard and tells it where this installer is. A running exe can't delete itself,
+    /// so the dashboard deletes it once it has closed (remove_installer in src/update.rs).
     /// </summary>
-    public static void RemoveInstaller()
+    public static void Open(string exe)
     {
-        try
-        {
-            string system = Environment.SystemDirectory;
-            var p = new ProcessStartInfo(Path.Combine(system, "cmd.exe"),
-                "/d /v:off /c for /l %i in (1,1,30) do if exist \"%SLOPJAMZ_SETUP%\" (ping -n 2 127.0.0.1 >nul & del /f /q \"%SLOPJAMZ_SETUP%\" 2>nul)")
-                { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = system };
-            // Through a variable, so no character in the path can be taken for a command.
-            p.EnvironmentVariables["SLOPJAMZ_SETUP"] = Application.ExecutablePath;
-            Process.Start(p);
-        }
-        catch (Exception) { } // the install worked; a leftover file is no reason for an error
+        Process.Start(new ProcessStartInfo(exe, "--remove-installer \"" + Application.ExecutablePath + "\"")
+            { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
     }
 
     public static string Explain(Exception e)
@@ -203,7 +209,7 @@ static class Setup
 
 class SetupForm : Form
 {
-    static readonly Color Back = Color.FromArgb(12, 12, 12), Panel = Color.FromArgb(32, 32, 32),
+    public static readonly Color Back = Color.FromArgb(12, 12, 12), Panel = Color.FromArgb(32, 32, 32),
         Gold = Color.FromArgb(245, 200, 30), Soft = Color.FromArgb(185, 185, 185), Bad = Color.FromArgb(255, 130, 110);
 
     readonly TextBox place = new TextBox();
@@ -217,20 +223,7 @@ class SetupForm : Form
     public SetupForm()
     {
         SuspendLayout();
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "Slop Jamz Dashboard Setup";
-        Font = new Font("Segoe UI", 10f);
-        BackColor = Back; ForeColor = Color.White;
-        FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(540, 336);
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-
-        var logo = new PictureBox { Bounds = new Rectangle(24, 20, 64, 64), SizeMode = PictureBoxSizeMode.Zoom,
-            Image = Image.FromStream(Assembly.GetExecutingAssembly().GetManifestResourceStream("icon.png")) };
-        var title = new Label { Text = "Slop Jamz Dashboard", Font = new Font("Segoe UI Semibold", 18f), ForeColor = Gold, Bounds = new Rectangle(100, 18, 420, 38) };
-        var sub = new Label { Text = "Installs the newest version from GitHub.", ForeColor = Soft, Bounds = new Rectangle(103, 56, 420, 24) };
+        Dress(this, "Slop Jamz Dashboard Setup", new Size(540, 336), "Installs the newest version from GitHub.");
         var ask = new Label { Text = "&Where do you want the folder?", Bounds = new Rectangle(22, 104, 490, 22), TabIndex = 0 };
 
         place.Bounds = new Rectangle(24, 130, 390, 26);
@@ -251,12 +244,30 @@ class SetupForm : Form
         install.Click += delegate { Start(); };
         AcceptButton = install;
 
-        Controls.AddRange(new Control[] { logo, title, sub, ask, place, browse, result, icon, bar, status, install });
+        Controls.AddRange(new Control[] { ask, place, browse, result, icon, bar, status, install });
         ResumeLayout(false); PerformLayout();
         ShowTarget();
     }
 
-    static void Style(Button b, string text, Rectangle r, Color back, Color fore)
+    /// <summary>What the installer and uninstaller windows share.</summary>
+    public static void Dress(Form f, string title, Size size, string sub)
+    {
+        f.AutoScaleDimensions = new SizeF(96, 96);
+        f.AutoScaleMode = AutoScaleMode.Dpi;
+        f.Text = title;
+        f.Font = new Font("Segoe UI", 10f);
+        f.BackColor = Back; f.ForeColor = Color.White;
+        f.FormBorderStyle = FormBorderStyle.FixedSingle; f.MaximizeBox = false;
+        f.StartPosition = FormStartPosition.CenterScreen;
+        f.ClientSize = size;
+        f.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        f.Controls.Add(new PictureBox { Bounds = new Rectangle(24, 20, 64, 64), SizeMode = PictureBoxSizeMode.Zoom,
+            Image = Image.FromStream(Assembly.GetExecutingAssembly().GetManifestResourceStream("icon.png")) });
+        f.Controls.Add(new Label { Text = "Slop Jamz Dashboard", Font = new Font("Segoe UI Semibold", 18f), ForeColor = Gold, Bounds = new Rectangle(100, 18, 420, 38) });
+        f.Controls.Add(new Label { Text = sub, ForeColor = Soft, Bounds = new Rectangle(103, 56, 420, 24) });
+    }
+
+    public static void Style(Button b, string text, Rectangle r, Color back, Color fore)
     {
         b.Text = text; b.Bounds = r; b.BackColor = back; b.ForeColor = fore;
         b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderColor = Gold;
@@ -302,9 +313,8 @@ class SetupForm : Form
             try { Setup.DesktopIcon(exe); }
             catch (Exception e) { Tell("The dashboard is installed, but the desktop icon couldn't be made: " + e.Message); }
         if (!cancel)
-            try { Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true }); }
+            try { Setup.Open(exe); }
             catch (Exception e) { Tell("The dashboard is installed in " + Path.GetDirectoryName(exe) + ", but it didn't open: " + e.Message); }
-        Setup.RemoveInstaller();
         Close();
     }
 
@@ -370,7 +380,7 @@ interface IShellItem
 [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IShellLinkW
 {
-    void GetPath(); void GetIDList(); void SetIDList(); void GetDescription();
+    void GetPath([MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int size, IntPtr data, uint flags); void GetIDList(); void SetIDList(); void GetDescription();
     void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
     void GetWorkingDirectory();
     void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);

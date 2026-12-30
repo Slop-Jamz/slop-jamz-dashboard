@@ -12,6 +12,7 @@ fn main() -> eframe::Result {
     install::move_old_installs();
     install::clean_up();
     update::clean_up();
+    update::remove_installer();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("icon");
     let scale = fonts::saved_scale();
     let options = eframe::NativeOptions {
