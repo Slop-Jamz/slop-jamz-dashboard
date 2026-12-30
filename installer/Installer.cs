@@ -1,26 +1,27 @@
 // Installer for the Slop Jamz dashboard: asks for a place, makes a "Slop Jamz Dashboard"
-// folder there, downloads the newest release into it, adds a desktop icon, and opens it.
-// The dashboard then deletes the installer.
+// folder there, puts the dashboard it carries into it, adds a desktop icon and opens it.
+// The dashboard updates itself from then on. Nothing is downloaded here.
+// With UNINSTALL defined the same files make Uninstall.exe (see Uninstaller.cs).
 // Built by build.ps1 with the compiler in Windows, so this is C# 5.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Slop Jamz Dashboard Setup")]
+#if UNINSTALL
+[assembly: AssemblyTitle("Slop Jamz Dashboard Uninstall")]
+#else
+[assembly: AssemblyTitle(Setup.Title)]
+#endif
 [assembly: AssemblyProduct("Slop Jamz Dashboard")]
-[assembly: AssemblyVersion("1.0.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 static class Program
@@ -28,14 +29,17 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
         {
+#if UNINSTALL
             if (args.Length == 2 && args[0] == "--uninstall") Application.Run(new UninstallForm(args[1]));
-            else if (Path.GetFileName(Application.ExecutablePath).Equals(Uninstall.FileName, StringComparison.OrdinalIgnoreCase)) Uninstall.RunFromTemp();
-            else Application.Run(new SetupForm());
+            else if (args.Length == 2 && args[0] == "--remove-installer") Uninstall.RemoveInstaller(args[1]);
+            else Uninstall.RunFromTemp();
+#else
+            Application.Run(new SetupForm());
+#endif
         }
         catch (Exception e) { MessageBox.Show(Setup.Explain(e), Setup.FolderName, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
@@ -48,13 +52,10 @@ static class Setup
 {
     public const string FolderName = "Slop Jamz Dashboard";
     public const string ExeName = "Slop-Jamz.exe";
-    const long MaxSize = 300L << 20;
+    public const string Title = "Slop Jamz Dashboard Setup";
 
-    /// <summary>SLOPJAMZ_UPDATE_URL points a test at another server, as in the dashboard.</summary>
-    static string Releases
-    {
-        get { return Environment.GetEnvironmentVariable("SLOPJAMZ_UPDATE_URL") ?? "https://github.com/Slop-Jamz/slop-jamz-dashboard/releases"; }
-    }
+    /// <summary>The dashboard inside; build.ps1 gives this exe the same version.</summary>
+    public static Version Version { get { return Assembly.GetExecutingAssembly().GetName().Version; } }
 
     /// <summary>The folder that will be made. Picking an existing "Slop Jamz Dashboard" folder does not nest another in it.</summary>
     public static string Target(string place)
@@ -68,26 +69,21 @@ static class Setup
         return Path.GetFileName(trimmed).Equals(FolderName, StringComparison.OrdinalIgnoreCase) ? trimmed : Path.Combine(full, FolderName);
     }
 
-    /// <summary>Downloads the newest release into `folder` and returns the path of the exe.</summary>
+    /// <summary>Puts the dashboard into `folder` and returns the path of the exe.</summary>
     public static string Install(string folder, Action<string, int> progress, Func<bool> cancelled)
     {
         string exe = Path.Combine(folder, ExeName), fresh = exe + ".new";
         bool made = !Directory.Exists(folder), done = false;
         try
         {
-            // First, so a folder we can't use is reported before the download.
+            // First, so a folder we can't use is reported before anything else.
             try { Directory.CreateDirectory(folder); using (File.Create(fresh)) { } }
             catch (UnauthorizedAccessException) { throw new SetupException("Windows doesn't allow saving there. Choose another location, such as your Documents folder."); }
 
-            progress("Looking for the newest version...", 0);
-            string version, sha; long size;
-            Newest(out version, out sha, out size);
-            string label = "Downloading version " + version + "...";
-            progress(label, 0);
-            string got = Download(Releases + "/download/v" + version + "/" + ExeName, fresh, size, p => progress(label, p), cancelled);
-            if (!got.Equals(sha, StringComparison.OrdinalIgnoreCase)) throw new SetupException("The download was damaged. Please try again.");
-            Swap(exe, fresh);
-            CopySelf(Path.Combine(folder, Uninstall.FileName));
+            Unpack("dashboard", fresh, p => progress("Installing...", p), cancelled);
+            if (IsNewer(exe)) File.Delete(fresh); // it has updated itself since; don't take that back
+            else Swap(exe, fresh);
+            Unpack("uninstaller", Path.Combine(folder, Uninstall.FileName), p => { }, () => false);
             done = true;
             return exe;
         }
@@ -101,54 +97,27 @@ static class Setup
         }
     }
 
-    /// <summary>This exe is also the uninstaller (Uninstaller.cs).</summary>
-    public static void CopySelf(string to) { File.WriteAllBytes(to, File.ReadAllBytes(Application.ExecutablePath)); }
-
-    static HttpWebResponse Get(string url)
+    static bool IsNewer(string exe)
     {
-        var r = (HttpWebRequest)WebRequest.Create(url);
-        r.UserAgent = "slop-jamz-installer";
-        r.Timeout = r.ReadWriteTimeout = 30000;
-        return (HttpWebResponse)r.GetResponse();
+        if (!File.Exists(exe)) return false;
+        var v = FileVersionInfo.GetVersionInfo(exe);
+        return new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart, 0) > Version;
     }
 
-    /// <summary>Every release has an update.json with its version, size and hash.</summary>
-    static void Newest(out string version, out string sha, out long size)
+    /// <summary>Writes a file that build.ps1 put inside this exe.</summary>
+    static void Unpack(string name, string to, Action<int> progress, Func<bool> cancelled)
     {
-        string text;
-        using (var r = Get(Releases + "/latest/download/update.json"))
-        using (var s = new StreamReader(r.GetResponseStream(), Encoding.UTF8)) text = s.ReadToEnd();
-        try
-        {
-            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
-            version = (string)d["version"]; sha = (string)d["sha256"]; size = Convert.ToInt64(d["size"]);
-        }
-        catch (Exception) { throw new SetupException("The release information couldn't be read. Please try again later."); }
-        if (!Regex.IsMatch(version, @"^\d+\.\d+\.\d+$") || sha.Length != 64 || size <= 0 || size > MaxSize)
-            throw new SetupException("The release information couldn't be read. Please try again later.");
-    }
-
-    static string Download(string url, string to, long size, Action<int> progress, Func<bool> cancelled)
-    {
-        using (var sha = SHA256.Create())
-        using (var r = Get(url))
-        using (var from = r.GetResponseStream())
+        using (var from = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
         using (var file = File.Create(to))
         {
-            var buf = new byte[65536];
-            long total = 0; int n, last = -1;
+            var buf = new byte[1 << 20];
+            int n;
             while ((n = from.Read(buf, 0, buf.Length)) > 0)
             {
                 if (cancelled()) throw new OperationCanceledException();
-                total += n;
-                if (total > size) break; // wrong file: the hash check reports it
                 file.Write(buf, 0, n);
-                sha.TransformBlock(buf, 0, n, null, 0);
-                int p = (int)(total * 100 / size);
-                if (p != last) progress(last = p);
+                progress((int)(from.Position * 100 / from.Length));
             }
-            sha.TransformFinalBlock(buf, 0, 0);
-            return BitConverter.ToString(sha.Hash).Replace("-", "");
         }
     }
 
@@ -184,25 +153,24 @@ static class Setup
         ((IPersistFile)link).Save(Path.Combine(Desktop, FolderName + ".lnk"), true);
     }
 
-    /// <summary>
-    /// Opens the dashboard and tells it where this installer is. A running exe can't delete itself,
-    /// so the dashboard deletes it once it has closed (remove_installer in src/update.rs).
-    /// </summary>
     public static void Open(string exe)
     {
-        Process.Start(new ProcessStartInfo(exe, "--remove-installer \"" + Application.ExecutablePath + "\"")
-            { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
+        Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
+    }
+
+    /// <summary>A running exe can't delete itself, so Uninstall.exe deletes this one once it has closed.</summary>
+    public static void RemoveInstaller(string folder)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(folder, Uninstall.FileName), "--remove-installer \"" + Application.ExecutablePath + "\"")
+                { WorkingDirectory = Path.GetTempPath(), UseShellExecute = true });
+        }
+        catch (Exception) { } // the install worked; a leftover file is no reason for an error
     }
 
     public static string Explain(Exception e)
     {
-        var w = e as WebException;
-        if (w != null)
-        {
-            var r = w.Response as HttpWebResponse;
-            return r != null ? "GitHub answered with an error (" + (int)r.StatusCode + "). Please try again later."
-                             : "Couldn't reach GitHub. Check your internet connection and try again.";
-        }
         return e is SetupException ? e.Message : "That didn't work: " + e.Message;
     }
 }
@@ -223,7 +191,7 @@ class SetupForm : Form
     public SetupForm()
     {
         SuspendLayout();
-        Dress(this, "Slop Jamz Dashboard Setup", new Size(540, 336), "Installs the newest version from GitHub.");
+        Dress(this, "Slop Jamz Dashboard Setup", new Size(540, 336), "Installs version " + Setup.Version.ToString(3) + ". It updates itself after that.");
         var ask = new Label { Text = "&Where do you want the folder?", Bounds = new Rectangle(22, 104, 490, 22), TabIndex = 0 };
 
         place.Bounds = new Rectangle(24, 130, 390, 26);
@@ -315,12 +283,13 @@ class SetupForm : Form
         if (!cancel)
             try { Setup.Open(exe); }
             catch (Exception e) { Tell("The dashboard is installed in " + Path.GetDirectoryName(exe) + ", but it didn't open: " + e.Message); }
+        Setup.RemoveInstaller(Path.GetDirectoryName(exe));
         Close();
     }
 
     void Tell(string m) { MessageBox.Show(this, m, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
 
-    /// <summary>Closing during the download stops it and cleans up first.</summary>
+    /// <summary>Closing while it works stops it and cleans up first.</summary>
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (busy && e.CloseReason != CloseReason.WindowsShutDown) { cancel = true; e.Cancel = true; status.Text = "Stopping..."; }

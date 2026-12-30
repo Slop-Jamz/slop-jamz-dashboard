@@ -1,4 +1,4 @@
-// The same exe under the name Uninstall.exe, which the installer puts next to the dashboard.
+// Uninstall.exe, which the installer puts next to the dashboard.
 // It removes the dashboard and the desktop icons that open it. Installed programs may hold
 // saves, so they stay unless asked for, and then go to the Recycle Bin.
 using System;
@@ -22,10 +22,20 @@ static class Uninstall
     public static void RunFromTemp()
     {
         string copy = Path.Combine(Path.GetTempPath(), "Slop-Jamz-Uninstall.exe");
-        try { Setup.CopySelf(copy); }
+        try { File.WriteAllBytes(copy, File.ReadAllBytes(Application.ExecutablePath)); }
         catch (IOException) { throw new SetupException("The uninstaller is already open."); }
         Process.Start(new ProcessStartInfo(copy, "--uninstall \"" + Path.GetDirectoryName(Application.ExecutablePath) + "\"")
             { WorkingDirectory = Path.GetTempPath(), UseShellExecute = true });
+    }
+
+    /// <summary>The installer starts this when it is done. It may still be closing, so this keeps trying for a while.</summary>
+    public static void RemoveInstaller(string setup)
+    {
+        // Nothing but our installer, whatever its file is called now.
+        if (!File.Exists(setup) || FileVersionInfo.GetVersionInfo(setup).FileDescription != Setup.Title) return;
+        for (int i = 0; i < 60 && File.Exists(setup); i++)
+            try { File.Delete(setup); }
+            catch (Exception) { Thread.Sleep(500); }
     }
 
     public static string[] Installed(string folder)

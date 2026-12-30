@@ -49,7 +49,7 @@ foreach ($name in $env:USERNAME, ($env:USERNAME.ToCharArray() -join "`0")) { # p
         throw "The exe contains this PC's user name."
     }
 }
-& "$PSScriptRoot\installer\build.ps1"
+& "$PSScriptRoot\installer\build.ps1" # only builds when it changed, so the published file stays the same
 $info = [ordered]@{
     version = $Version
     sha256  = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
