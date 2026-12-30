@@ -10,6 +10,7 @@ use crate::window::Window;
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 // Black and yellow, as the wasp in the logo.
 const BG: Color32 = Color32::BLACK;
@@ -33,6 +34,8 @@ struct State {
     installed: HashMap<String, Installed>,
     jobs: HashMap<String, Job>,
     loading: bool,
+    /// When the list came from GitHub.
+    checked: Option<SystemTime>,
     error: Option<String>,
 }
 impl State {
@@ -74,25 +77,27 @@ impl App {
         let intro = (!fonts.skip_intro).then(|| Intro::new(&cc.egui_ctx, picture(MEME)));
         let app = App { intro, window: Window::open(cc, fonts.window), fonts, settings: false, surprise: None, glide: Default::default(), entrance: Default::default(), pointer: Default::default(), st: Default::default(), ctx: cc.egui_ctx.clone(), confirm: None, logo: cc.egui_ctx.load_texture("logo", picture(include_bytes!("../assets/icon.png")), options),
             updater: { let ctx = cc.egui_ctx.clone(); Updater::new(move || ctx.request_repaint()) } };
-        app.refresh();
+        app.load(true);
         app
     }
 
     fn keep_window(&mut self, size: crate::window::Place) { self.fonts.window = Some(size); self.fonts.save(); }
 
-    fn refresh(&self) {
+    /// Asks GitHub for the list, unless a saved one is fine and new enough. Only at a start and for the Refresh button, never by itself.
+    fn load(&self, saved_is_fine: bool) {
         self.updater.check();
         let (st, ctx) = (self.st.clone(), self.ctx.clone());
         { let mut s = st.lock().unwrap(); s.loading = true; s.error = None; }
         std::thread::spawn(move || {
-            let (repos, error) = match catalog::fetch() {
+            let saved = if saved_is_fine && install::is_fresh(install::list_time()) { install::saved_list() } else { Vec::new() };
+            let (repos, error) = if !saved.is_empty() { (saved, None) } else { match catalog::fetch() {
                 Ok(r) => { install::save_list(&r); (r, None) }
                 Err(e) => {
                     let old = install::saved_list();
                     let note = if old.is_empty() { "" } else { " This is the list from last time." };
                     (old, Some(format!("Couldn't load the list: {e}.{note}")))
                 }
-            };
+            } };
             let found: Vec<_> = repos.iter().map(|r| (r.name.clone(), install::installed(r))).collect();
             let mut s = st.lock().unwrap();
             for (name, i) in found {
@@ -100,7 +105,7 @@ impl App {
                 match i { Some(i) => s.installed.insert(name, i), None => s.installed.remove(&name) };
             }
             s.jobs.retain(|_, j| !matches!(j, Job::Failed(_)));
-            s.repos = repos; s.error = error; s.loading = false;
+            s.repos = repos; s.error = error; s.loading = false; s.checked = install::list_time();
             drop(s);
             ctx.request_repaint();
         });
@@ -152,7 +157,7 @@ impl eframe::App for App {
         let s = shared.lock().unwrap();
         let (mut todo, mut refresh) = (None, false);
         egui::Panel::top("top").frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(24, 18))).show_separator_line(false).show(ui, |ui| {
-            let narrow = ui.available_width() < 690.0; // as with large text
+            let narrow = ui.available_width() < 880.0; // the line under the name needs its space
             let mut buttons = |ui: &mut egui::Ui| {
                 let new: Vec<Repo> = s.repos.iter().filter(|r| s.wanted(r)).cloned().collect();
                 let updates_only = !new.is_empty() && new.iter().all(|r| s.installed.contains_key(&r.name));
@@ -169,7 +174,8 @@ impl eframe::App for App {
                     ui.label(title("Slop Jamz", 32.0).color(YELLOW));
                     let n = s.repos.len();
                     let line = if s.loading { "Checking GitHub…".into() } else { format!("{n} {}, {} installed", if n == 1 { "repo" } else { "repos" }, s.repos.iter().filter(|r| s.installed.contains_key(&r.name)).count()) };
-                    ui.label(RichText::new(line).color(SOFT));
+                    let age = s.checked.filter(|_| !s.loading).map(|at| { ui.ctx().request_repaint_after(Duration::from_secs(30)); format!(", {}", ago(at)) }).unwrap_or_default();
+                    ui.label(RichText::new(line + &age).color(SOFT));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.settings(ui);
@@ -196,8 +202,23 @@ impl eframe::App for App {
         drop(s);
         self.show_surprise(ui.ctx());
         if self.intro.as_mut().is_some_and(|i| !i.show(ui.ctx())) { self.intro = None; }
-        if refresh { self.refresh(); }
+        if refresh { self.load(false); }
         if let Some(d) = todo { self.act(d); }
+    }
+}
+
+/// How long ago the list came from GitHub.
+fn ago(at: SystemTime) -> String {
+    let minutes = at.elapsed().unwrap_or_default().as_secs() / 60;
+    let some = |n: u64, what: &str| format!("checked {n} {what}{} ago", if n == 1 { "" } else { "s" });
+    match minutes { 0 => "checked just now".into(), 1..60 => some(minutes, "minute"), 60..1440 => some(minutes / 60, "hour"), _ => some(minutes / 1440, "day") }
+}
+
+#[cfg(test)]
+#[test]
+fn says_how_long_ago() {
+    for (minutes, text) in [(0, "just now"), (1, "1 minute ago"), (59, "59 minutes ago"), (60, "1 hour ago"), (150, "2 hours ago"), (1440, "1 day ago"), (5000, "3 days ago")] {
+        assert_eq!(ago(SystemTime::now() - Duration::from_secs(minutes * 60)), format!("checked {text}"));
     }
 }
 

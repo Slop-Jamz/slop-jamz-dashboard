@@ -2,6 +2,7 @@
 use crate::catalog::{self, Asset, Plan, Repo};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::time::{Duration, SystemTime};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -274,6 +275,13 @@ pub fn open_folder(dir: &Path) {
 }
 
 /// The last list from GitHub, for when it can't be reached.
+/// How long a saved list is good enough at a start. GitHub allows 60 lookups an hour, and a new list takes one for every repo.
+pub const FRESH: Duration = Duration::from_secs(60 * 60);
+/// When the saved list came from GitHub.
+pub fn list_time() -> Option<SystemTime> { fs::metadata(root().join(LIST)).and_then(|m| m.modified()).ok() }
+/// A time in the future, as after correcting the clock, says nothing.
+pub fn is_fresh(at: Option<SystemTime>) -> bool { at.and_then(|t| t.elapsed().ok()).is_some_and(|age| age < FRESH) }
+
 pub fn saved_list() -> Vec<Repo> { fs::read(root().join(LIST)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
 pub fn save_list(r: &[Repo]) {
     let _ = fs::create_dir_all(root());
@@ -288,6 +296,13 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+    #[test]
+    fn lists_are_fresh_for_an_hour() {
+        let ago = |minutes: u64| Some(SystemTime::now() - Duration::from_secs(minutes * 60));
+        assert!(is_fresh(ago(0)) && is_fresh(ago(59)));
+        assert!(!is_fresh(ago(61)) && !is_fresh(None));
+        assert!(!is_fresh(Some(SystemTime::now() + Duration::from_secs(600))));
     }
     #[test]
     fn merge_replaces_and_keeps() {
