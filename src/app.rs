@@ -6,6 +6,7 @@ use crate::intro::Intro;
 use crate::motion;
 use crate::pointer::{Cursor, Pointer};
 use crate::update::{self, Updater};
+use crate::window::Window;
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -57,6 +58,7 @@ pub struct App {
     glide: motion::Glide,
     entrance: motion::Entrance,
     pointer: Pointer,
+    window: Window,
     /// The startup screen, until it is over.
     intro: Option<Intro>,
 }
@@ -70,11 +72,13 @@ impl App {
         cc.egui_ctx.set_zoom_factor(fonts.scale);
         let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
         let intro = (!fonts.skip_intro).then(|| Intro::new(&cc.egui_ctx, picture(MEME)));
-        let app = App { intro, fonts, settings: false, surprise: None, glide: Default::default(), entrance: Default::default(), pointer: Default::default(), st: Default::default(), ctx: cc.egui_ctx.clone(), confirm: None, logo: cc.egui_ctx.load_texture("logo", picture(include_bytes!("../assets/icon.png")), options),
+        let app = App { intro, window: Window::open(cc, fonts.window), fonts, settings: false, surprise: None, glide: Default::default(), entrance: Default::default(), pointer: Default::default(), st: Default::default(), ctx: cc.egui_ctx.clone(), confirm: None, logo: cc.egui_ctx.load_texture("logo", picture(include_bytes!("../assets/icon.png")), options),
             updater: { let ctx = cc.egui_ctx.clone(); Updater::new(move || ctx.request_repaint()) } };
         app.refresh();
         app
     }
+
+    fn keep_window(&mut self, size: crate::window::Place) { self.fonts.window = Some(size); self.fonts.save(); }
 
     fn refresh(&self) {
         self.updater.check();
@@ -137,10 +141,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self) { if let Some(size) = self.window.at_exit() { self.keep_window(size); } }
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) { self.glide.wheel(ctx, input); }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.fonts.keep_scale(ui.ctx());
+        if let Some(size) = self.window.changed(ui.ctx()) { self.keep_window(size); }
         self.pointer.show(ui.ctx(), self.fonts.cursor);
         let shared = self.st.clone();
         let s = shared.lock().unwrap();

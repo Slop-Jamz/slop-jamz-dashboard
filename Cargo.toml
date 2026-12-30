@@ -1,6 +1,6 @@
 [package]
 name = "slop-jamz"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2024"
 description = "Slop Jamz dashboard"
 
@@ -12,7 +12,7 @@ sha2 = "0.11"
 skrifa = "0.49"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_Shell"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 winresource = "0.1"

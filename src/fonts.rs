@@ -1,6 +1,7 @@
-//! The settings: which font is in use, out of which, how large everything is, and whether the startup screen, animations and which mouse pointer show.
+//! The settings: which font is in use, out of which, how large everything is, the window size, and whether the startup screen, animations and which mouse pointer show.
 use crate::install;
 use crate::pointer::Cursor;
+use crate::window;
 use eframe::egui::{self, FontData, FontFamily, FontTweak};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -42,7 +43,7 @@ impl Font {
 /// Kept next to the installed apps. An unreadable file means the defaults.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Settings { font: Option<Font>, scale: Option<f32>, skip_intro: bool, animations: Option<bool>, cursor: Option<Cursor>, /* 0.5.0 */ #[serde(skip_serializing)] stinger: Option<bool> }
+struct Settings { font: Option<Font>, scale: Option<f32>, skip_intro: bool, animations: Option<bool>, cursor: Option<Cursor>, window: Option<window::Place>, /* 0.5.0 */ #[serde(skip_serializing)] stinger: Option<bool> }
 
 /// The sizes to choose from. Ctrl with + or - also sets others in between.
 pub const SCALES: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -53,9 +54,9 @@ fn saved() -> Settings { std::fs::read(settings_file()).ok().and_then(|b| serde_
 fn within(scale: f32) -> f32 { scale.clamp(SCALES[0], SCALES[SCALES.len() - 1]) }
 /// 0.5.0 only had the stinger on or off.
 fn cursor(s: &Settings) -> Cursor { s.cursor.unwrap_or(if s.stinger == Some(false) { Cursor::Normal } else { Cursor::Stingaling2 }) }
-pub fn saved_scale() -> f32 { within(saved().scale.unwrap_or(1.0)) }
+fn saved_scale() -> f32 { within(saved().scale.unwrap_or(1.0)) }
 
-pub struct Fonts { chosen: Option<Font>, pub scale: f32, pub skip_intro: bool, pub animations: bool, pub cursor: Cursor, papyrus: Option<Arc<FontData>>, plain: Option<Arc<FontData>> }
+pub struct Fonts { chosen: Option<Font>, pub scale: f32, pub skip_intro: bool, pub animations: bool, pub cursor: Cursor, /** As the user left it. */ pub window: Option<window::Place>, papyrus: Option<Arc<FontData>>, plain: Option<Arc<FontData>> }
 
 impl Fonts {
     pub fn load() -> Fonts {
@@ -65,6 +66,7 @@ impl Fonts {
             skip_intro: saved().skip_intro,
             animations: saved().animations.unwrap_or(true),
             cursor: cursor(&saved()),
+            window: saved().window,
             papyrus: papyrus(&folders()).map(|b| Arc::new(FontData::from_owned(b))),
             plain: std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf").ok().map(|b| Arc::new(FontData::from_owned(b))),
         }
@@ -94,7 +96,7 @@ impl Fonts {
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(install::root());
-        let _ = std::fs::write(settings_file(), serde_json::to_vec(&Settings { font: self.chosen, scale: Some(self.scale), skip_intro: self.skip_intro, animations: Some(self.animations), cursor: Some(self.cursor), stinger: None }).unwrap());
+        let _ = std::fs::write(settings_file(), serde_json::to_vec(&Settings { font: self.chosen, scale: Some(self.scale), skip_intro: self.skip_intro, animations: Some(self.animations), cursor: Some(self.cursor), window: self.window, stinger: None }).unwrap());
     }
 
     pub fn apply(&self, ctx: &egui::Context) { ctx.set_fonts(self.definitions()); }
@@ -153,7 +155,7 @@ mod tests {
     #[test]
     fn default_and_choice() {
         let some = || Some(Arc::new(FontData::from_static(&[])));
-        let f = |chosen, has: bool| Fonts { chosen, scale: 1.0, skip_intro: false, animations: true, cursor: Cursor::Normal, papyrus: if has { some() } else { None }, plain: None }.current();
+        let f = |chosen, has: bool| Fonts { chosen, scale: 1.0, skip_intro: false, animations: true, cursor: Cursor::Normal, window: None, papyrus: if has { some() } else { None }, plain: None }.current();
         assert_eq!(f(None, true), Font::Papyrus);
         assert_eq!(f(None, false), Font::Stingaling3);
         assert_eq!(f(Some(Font::Stingaling1), true), Font::Stingaling1);

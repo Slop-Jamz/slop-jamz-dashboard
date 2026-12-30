@@ -9,6 +9,7 @@ One window that lists every public repo in https://github.com/Slop-Jamz and inst
 - Downloads are checked against the size and SHA-256 GitHub publishes.
 - The dashboard updates itself from https://github.com/Slop-Jamz/slop-jamz-dashboard (`src/update.rs`).
 - `installer/` is the setup program, made with [Inno Setup 7](https://jrsoftware.org/isinfo.php) (`installer/setup.iss`, built by `installer/build.ps1`). It carries one fixed version of the dashboard, so it downloads nothing and its size stays the same; the dashboard updates itself afterwards. Our own C# installer before it was taken for malware by Windows Defender. The 0.6.2 one of those relies on `--remove-installer` in `src/update.rs`. `/desktop=<folder>` points a test at another desktop folder.
+- `src/window.rs` gives the window its size and position: 1920 by 1080 the first time (smaller if the screen is), afterwards as the user left it (`window` in the settings).
 - `src/pointer.rs` makes the mouse pointers; `cursor` in the settings says which. `assets/pointer/make_pointer.py` painted Stingaling 2.0.
 - `src/motion.rs` has the animations: the list's first appearance, the wheel's glide, cards coming into view, and menus. `animations` in the settings turns them off.
 - `src/intro.rs` is the startup screen; the smoke is drawn in code. `skip_intro` in the settings turns it off.
