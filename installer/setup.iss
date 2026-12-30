@@ -2,9 +2,13 @@
 ; It carries one fixed version, so its size stays the same; the dashboard updates itself afterwards.
 ; No admin rights: the dashboard has to be able to write to its own folder without them.
 #define Name "Slop Jamz Dashboard"
+; A test build has its own id, so it leaves a real install alone.
+#ifndef Id
+  #define Id "SlopJamzDashboard"
+#endif
 
 [Setup]
-AppId=SlopJamzDashboard
+AppId={#Id}
 AppName={#Name}
 AppVersion={#Version}
 AppPublisher=Slop Jamz
@@ -23,6 +27,8 @@ CloseApplications=no
 SetupIconFile=..\assets\icon.ico
 WizardStyle=modern dark
 WizardSmallImageFile=..\assets\icon.png
+; Out of sight; the Uninstall shortcut opens it.
+UninstallFilesDir={app}\Uninstaller
 UninstallDisplayIcon={app}\Slop-Jamz.exe
 OutputDir=..\dist\release
 OutputBaseFilename=Slop-Jamz-Setup
@@ -37,6 +43,10 @@ SelectTasksLabel2=The dashboard opens by itself when it is installed.
 [Tasks]
 Name: desktopicon; Description: "Create a &desktop icon"
 
+[Dirs]
+; Removed when uninstalling if it is empty, also when it was there before.
+Name: "{app}"; Flags: uninsalwaysuninstall
+
 [Files]
 ; Never replaces a newer version: the dashboard may have updated itself since.
 Source: "{#Dashboard}"; DestDir: "{app}"; DestName: "Slop-Jamz.exe"
@@ -44,6 +54,7 @@ Source: "{#Dashboard}"; DestDir: "{app}"; DestName: "Slop-Jamz.exe"
 [InstallDelete]
 ; From the installers before this one.
 Type: files; Name: "{app}\Uninstall.exe"
+Type: files; Name: "{app}\unins000.*"
 
 [Icons]
 ; /desktop=<folder> lets a test leave the real desktop alone.
@@ -54,21 +65,28 @@ Name: "{app}\Uninstall"; Filename: "{uninstallexe}"
 Filename: "{app}\Slop-Jamz.exe"; WorkingDir: "{app}"; Flags: nowait
 
 [UninstallDelete]
+; Also when it was there before, so not put there by this installer.
+Type: files; Name: "{app}\Slop-Jamz.exe"
 ; Left behind by the dashboard's own updates.
 Type: files; Name: "{app}\Slop-Jamz.exe.old"
 Type: files; Name: "{app}\Slop-Jamz.exe.new"
 
 [Code]
 function DashboardIsOpen(): Boolean;
-var S: TFileStream;
+var S: TFileStream; I: Integer;
 begin
   Result := False;
-  if FileExists(ExpandConstant('{app}\Slop-Jamz.exe')) then
-  try
-    S := TFileStream.Create(ExpandConstant('{app}\Slop-Jamz.exe'), fmOpenReadWrite); { a running exe can't be written to }
-    S.Free;
-  except
-    Result := True;
+  if not FileExists(ExpandConstant('{app}\Slop-Jamz.exe')) then Exit;
+  for I := 1 to 10 do begin { an antivirus scan can hold the file for a moment too }
+    try
+      S := TFileStream.Create(ExpandConstant('{app}\Slop-Jamz.exe'), fmOpenReadWrite); { a running exe can't be written to }
+      S.Free;
+      Result := False;
+      Exit;
+    except
+      Result := True;
+    end;
+    Sleep(300);
   end;
 end;
 
