@@ -49,6 +49,7 @@ foreach ($name in $env:USERNAME, ($env:USERNAME.ToCharArray() -join "`0")) { # p
         throw "The exe contains this PC's user name."
     }
 }
+& "$PSScriptRoot\installer\build.ps1"
 $info = [ordered]@{
     version = $Version
     sha256  = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
@@ -65,5 +66,5 @@ if ($Publish) {
         git commit -m "Release $Version" -- Cargo.toml Cargo.lock; Assert-Ok 'Commit'
     }
     & "$PSScriptRoot\publish-source.ps1" -Message "Source of version $Version" -Publish
-    gh release create "v$Version" $exe "$out\update.json" --repo $repo --title "Slop Jamz dashboard $Version" --notes-file $NotesFile --latest; Assert-Ok 'Publishing'
+    gh release create "v$Version" $exe "$out\Slop-Jamz-Setup.exe" "$out\update.json" --repo $repo --title "Slop Jamz dashboard $Version" --notes-file $NotesFile --latest; Assert-Ok 'Publishing'
 }

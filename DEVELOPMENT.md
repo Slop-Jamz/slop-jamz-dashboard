@@ -8,6 +8,7 @@ One window that lists every public repo in https://github.com/Slop-Jamz and inst
 - Everything goes to `Slop Jamz\<repo>` next to the exe (0.2.0 used `%USERPROFILE%\Slop Jamz`; those installs are moved over at start). Updates keep other files in that folder; an old source copy goes to the Recycle Bin.
 - Downloads are checked against the size and SHA-256 GitHub publishes.
 - The dashboard updates itself from https://github.com/Slop-Jamz/slop-jamz-dashboard (`src/update.rs`).
+- `installer/` is the setup program (C#, built by `installer/build.ps1` with the compiler in Windows). It downloads the newest release when it runs, and deletes itself after installing. `SLOPJAMZ_UPDATE_URL` and `SLOPJAMZ_DESKTOP` point a test at another server and desktop folder.
 - `src/pointer.rs` makes the mouse pointers; `cursor` in the settings says which. `assets/pointer/make_pointer.py` painted Stingaling 2.0.
 - `src/motion.rs` has the animations: the list's first appearance, the wheel's glide, cards coming into view, and menus. `animations` in the settings turns them off.
 - `src/intro.rs` is the startup screen; the smoke is drawn in code. `skip_intro` in the settings turns it off.
